@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TalentAI — Smart Recruitment</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<div class="app">
+
+  <!-- HEADER -->
+  <header class="header">
+    <div class="logo">
+      <span class="logo-mark">⚡</span>
+      <div>
+        <h1>TalentAI</h1>
+        <p>AI-Powered Recruitment</p>
+      </div>
+    </div>
+    <div class="header-stats">
+      <div class="stat-pill"><span id="statTotal">0</span><em>Total</em></div>
+      <div class="stat-pill green"><span id="statShortlist">0</span><em>Shortlisted</em></div>
+      <div class="stat-pill amber"><span id="statPending">0</span><em>Pending HITL</em></div>
+      <div class="stat-pill red"><span id="statRejected">0</span><em>Rejected</em></div>
+    </div>
+  </header>
+
+  <!-- MAIN -->
+  <div class="layout">
+
+    <!-- SIDEBAR FORM -->
+    <aside class="sidebar">
+      <div class="form-card">
+        <div class="form-title">
+          <span>🧠</span>
+          <div>
+            <h2>Screen Candidate</h2>
+            <p>AI analyzes resume through 7 agents</p>
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Full Name</label>
+          <input id="fName" type="text" placeholder="e.g. Type candidate name">
+        </div>
+
+        <div class="field">
+          <label>Email Address</label>
+          <input id="fEmail" type="email" placeholder="candidate@example.com">
+        </div>
+
+        <div class="field">
+          <label>Role Applying For</label>
+          <select id="fRole">
+            <option value="">Loading roles…</option>
+          </select>
+        </div>
+
+        <div class="field">
+          <label>Resume</label>
+          <div class="dropzone" id="dropzone" onclick="document.getElementById('fFile').click()">
+            <input type="file" id="fFile" accept=".pdf,.txt" hidden>
+            <div class="dz-icon">📄</div>
+            <p class="dz-main">Drop resume here or <u>browse</u></p>
+            <p class="dz-sub">PDF or TXT — max 5MB</p>
+          </div>
+          <div id="fileChip" class="file-chip hidden"></div>
+        </div>
+
+        <button id="submitBtn" class="submit-btn" onclick="submitCandidate()">
+          <span id="btnLabel">🚀  Analyze Candidate</span>
+        </button>
+      </div>
+
+      <!-- PIPELINE PROGRESS (hidden until submit) -->
+      <div id="pipelineCard" class="pipeline-card hidden">
+        <div class="pipe-header">
+          <div class="loader"></div>
+          <span>Running AI Pipeline…</span>
+        </div>
+        <div class="pipe-steps">
+          <div class="ps" id="ps1">📄 Parse Resume</div>
+          <div class="ps" id="ps2">📋 Load JD</div>
+          <div class="ps" id="ps3">🔗 Match Skills</div>
+          <div class="ps" id="ps4">📊 Score</div>
+          <div class="ps" id="ps5">⚖️ Bias Check</div>
+          <div class="ps" id="ps6">🎯 Decision</div>
+          <div class="ps" id="ps7">📧 Send Email</div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- DASHBOARD -->
+    <main class="dashboard">
+      <div class="tab-bar">
+        <button class="tab active" data-tab="all"            onclick="switchTab(this,'all')">📋 All Candidates</button>
+        <button class="tab"        data-tab="shortlist"      onclick="switchTab(this,'shortlist')">✅ Shortlisted</button>
+        <button class="tab"        data-tab="pending_review" onclick="switchTab(this,'pending_review')">⏳ HITL Review</button>
+        <button class="tab"        data-tab="rejected"       onclick="switchTab(this,'rejected')">❌ Rejected</button>
+      </div>
+
+      <div id="grid" class="grid">
+        <div class="empty">
+          <div class="empty-icon">🎯</div>
+          <h3>No candidates yet</h3>
+          <p>Submit your first candidate using the form</p>
+        </div>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- DETAILS MODAL -->
+<div id="modal" class="modal hidden">
+  <div class="modal-backdrop" onclick="closeModal()"></div>
+  <div class="modal-box">
+    <button class="modal-close" onclick="closeModal()">✕</button>
+    <div id="modalBody"></div>
+  </div>
+</div>
+
+<!-- TOAST -->
+<div id="toast" class="toast hidden"></div>
+
+<script>
+/* ───────── STATE ───────── */
+let currentTab = 'all';
+let pickedFile  = null;
+
+/* ───────── INIT ───────── */
+document.addEventListener('DOMContentLoaded', () => {
+  fetchRoles();
+  loadCandidates('all');
+  setupDrop();
+  setInterval(() => { loadCandidates(currentTab); updateStats(); }, 12000);
+});
+
+/* ───────── ROLES ───────── */
+async function fetchRoles() {
+  const res   = await fetch('/api/roles');
+  const roles = await res.json();
+  const sel   = document.getElementById('fRole');
+  sel.innerHTML = roles.map(r => `<option value="${r.key}">${r.name}</option>`).join('');
+}
+
+/* ───────── FILE DROP ───────── */
+function setupDrop() {
+  const dz = document.getElementById('dropzone');
+  const fi = document.getElementById('fFile');
+
+  dz.addEventListener('dragover',  e => { e.preventDefault(); dz.classList.add('over'); });
+  dz.addEventListener('dragleave', ()  => dz.classList.remove('over'));
+  dz.addEventListener('drop', e => {
+    e.preventDefault(); dz.classList.remove('over');
+    setFile(e.dataTransfer.files[0]);
+  });
+  fi.addEventListener('change', () => setFile(fi.files[0]));
+}
+
+function setFile(file) {
+  if (!file) return;
+  pickedFile = file;
+  const chip = document.getElementById('fileChip');
+  chip.className = 'file-chip';
+  chip.innerHTML = `<span>📄 ${file.name}</span><span class="chip-size">${(file.size/1024).toFixed(0)} KB</span>`;
+  document.getElementById('dropzone').classList.add('has-file');
+}
+
+/* ───────── SUBMIT ───────── */
+async function submitCandidate() {
+  const name  = document.getElementById('fName').value.trim();
+  const email = document.getElementById('fEmail').value.trim();
+  const role  = document.getElementById('fRole').value;
+
+  if (!name || !email || !role) { toast('Please fill Name, Email and Role', 'error'); return; }
+  if (!pickedFile)               { toast('Please upload a resume file',       'error'); return; }
+
+  setBusy(true);
+  animatePipeline();
+
+  const fd = new FormData();
+  fd.append('name',   name);
+  fd.append('email',  email);
+  fd.append('role',   role);
+  fd.append('resume', pickedFile);
+
+  try {
+    const res  = await fetch('/api/submit', { method: 'POST', body: fd });
+    const data = await res.json();
+
+    if (!res.ok) { toast(data.error || 'Processing failed', 'error'); return; }
+
+    toast('✅ Candidate processed!', 'success');
+    resetForm();
+    await loadCandidates(currentTab);
+    await updateStats();
+    openDetailsFromObject(data);
+  } catch(e) {
+    toast('Server error: ' + e.message, 'error');
+  } finally {
+    setBusy(false);
+  }
+}
+
+function setBusy(busy) {
+  document.getElementById('submitBtn').disabled = busy;
+  document.getElementById('btnLabel').textContent = busy ? '⏳  Processing…' : '🚀  Analyze Candidate';
+  document.getElementById('pipelineCard').classList.toggle('hidden', !busy);
+}
+
+function animatePipeline() {
+  for (let i = 1; i <= 7; i++) {
+    const el = document.getElementById('ps' + i);
+    if (el) {
+      el.classList.remove('done', 'active');
+      setTimeout(() => {
+        document.querySelectorAll('.ps').forEach(e => e.classList.remove('active'));
+        el.classList.add('active');
+        if (i > 1) document.getElementById('ps' + (i-1)).classList.add('done');
+      }, (i - 1) * 1800);
+    }
+  }
+  setTimeout(() => document.getElementById('ps7')?.classList.add('done'), 7 * 1800);
+}
+
+/* ───────── CANDIDATES ───────── */
+async function loadCandidates(tab) {
+  const url = tab === 'all'
+    ? '/api/candidates'
+    : `/api/candidates/filter?status=${tab}`;
+  try {
+    const res  = await fetch(url);
+    const data = await res.json();
+    renderGrid(Array.isArray(data) ? data : []);
+  } catch(e) { console.error(e); }
+}
+
+function renderGrid(list) {
+  const grid = document.getElementById('grid');
+  if (!list.length) {
+    grid.innerHTML = `
+      <div class="empty">
+        <div class="empty-icon">🎯</div>
+        <h3>No candidates here yet</h3>
+        <p>Submit a resume to get started</p>
+      </div>`;
+    return;
+  }
+  grid.innerHTML = list.map(c => cardHTML(c)).join('');
+}
+
+function cardHTML(c) {
+  const score  = c.score || 0;
+  const col    = score >= 80 ? '#10b981' : score >= 60 ? '#f59e0b' : '#ef4444';
+  const dash   = 2 * Math.PI * 28;   // circumference for r=28
+  const offset = dash - (score / 100) * dash;
+
+  const stClass = { shortlist:'badge-green', rejected:'badge-red',
+                    rejected_by_hr:'badge-red', pending_review:'badge-amber',
+                    approved:'badge-green', processing:'badge-gray' }[c.status] || 'badge-gray';
+  const stLabel = c.status.replace(/_/g,' ').replace(/\b\w/g,l=>l.toUpperCase());
+
+  const isPending = c.status === 'pending_review';
+  const skills    = (c.matched_skills || []).slice(0,5).map(s=>`<span class="skill">${s}</span>`).join('');
+  const missing   = (c.missing_skills  || []).slice(0,3).map(s=>`<span class="skill missing">${s}</span>`).join('');
+  const emailBadge= c.email_sent ? `<span class="badge-email">📧 Email Sent</span>` : '';
+
+  return `
+  <div class="card ${c.decision === 'shortlist' ? 'card-green' : c.decision === 'reject' ? 'card-red' : 'card-amber'}">
+    <div class="card-top">
+      <div class="card-info">
+        <h3>${c.name}</h3>
+        <p class="c-role">${c.role}</p>
+        <p class="c-email">${c.email}</p>
+      </div>
+      <div class="score-ring-wrap">
+        <svg width="68" height="68" viewBox="0 0 68 68">
+          <circle cx="34" cy="34" r="28" fill="none" stroke="rgba(255,255,255,.08)" stroke-width="6"/>
+          <circle cx="34" cy="34" r="28" fill="none" stroke="${col}" stroke-width="6"
+            stroke-dasharray="${dash.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}"
+            stroke-linecap="round" transform="rotate(-90 34 34)"/>
+        </svg>
+        <span class="score-num">${score}</span>
+      </div>
+    </div>
+
+    <div class="card-badges">
+      <span class="badge ${stClass}">${stLabel}</span>
+      ${emailBadge}
+      ${c.has_bias ? '<span class="badge badge-warn">⚠️ Bias Flagged</span>' : ''}
+    </div>
+
+    ${skills ? `<div class="skill-row">${skills}</div>` : ''}
+    ${missing ? `<div class="skill-row">${missing}</div>` : ''}
+
+    <div class="match-bar-wrap">
+      <div class="match-bar"><div class="match-fill" style="width:${(c.match_percentage||0).toFixed(0)}%;background:${col}"></div></div>
+      <span class="match-pct">${(c.match_percentage||0).toFixed(0)}% match</span>
+    </div>
+
+    <div class="card-actions">
+      <button class="btn-outline" onclick="viewDetails('${c.candidate_id}')">View Details</button>
+      ${isPending ? `
+        <button class="btn-approve" onclick="hitl('${c.candidate_id}','approve')">✅ Approve</button>
+        <button class="btn-reject"  onclick="hitl('${c.candidate_id}','reject')">❌ Reject</button>
+      ` : ''}
+    </div>
+  </div>`;
+}
+
+/* ───────── HITL ───────── */
+async function hitl(id, decision) {
+  try {
+    const res  = await fetch(`/api/candidate/${id}/hitl`, {
+      method: 'POST',
+      headers: { 'Content-Type':'application/json' },
+      body: JSON.stringify({ decision, notes: `${decision} via HR Dashboard` })
+    });
+    const data = await res.json();
+    toast(data.message || '✅ Decision saved', 'success');
+    await loadCandidates(currentTab);
+    await updateStats();
+  } catch(e) { toast('Error: ' + e.message, 'error'); }
+}
+
+/* ───────── DETAILS ───────── */
+async function viewDetails(id) {
+  const res = await fetch(`/api/candidate/${id}/details`);
+  const c   = await res.json();
+  renderModal(c);
+}
+function openDetailsFromObject(c) { renderModal(c); }
+
+function renderModal(c) {
+  const score  = c.score || 0;
+  const col    = score >= 80 ? '#10b981' : score >= 60 ? '#f59e0b' : '#ef4444';
+  const mSkills = (c.matched_skills||[]).map(s=>`<span class="skill">${s}</span>`).join('') || '—';
+  const xSkills = (c.missing_skills||[]).map(s=>`<span class="skill missing">${s}</span>`).join('') || '—';
+  const expHtml = (c.experience||[]).map(e=>`
+    <div class="exp-row"><strong>${e.title}</strong> @ ${e.company} <em>(${e.duration})</em></div>`).join('') || '—';
+  const biasHtml = c.bias_indicators?.length
+    ? `<div class="detail-block warn-block"><h4>⚠️ Bias Indicators</h4><p>${c.bias_indicators.join(' • ')}</p></div>` : '';
+
+  document.getElementById('modalBody').innerHTML = `
+    <div class="modal-header-row">
+      <div>
+        <h2>${c.name}</h2>
+        <p class="modal-role">${c.role} · ${c.email}</p>
+      </div>
+      <div class="modal-score" style="color:${col}">${score}<small>/100</small></div>
+    </div>
+
+    <div class="modal-meta">
+      <div class="mm"><span>Decision</span><strong>${(c.decision||'—').toUpperCase()}</strong></div>
+      <div class="mm"><span>Status</span><strong>${(c.status||'').replace(/_/g,' ')}</strong></div>
+      <div class="mm"><span>Match</span><strong>${(c.match_percentage||0).toFixed(0)}%</strong></div>
+      <div class="mm"><span>Email</span><strong>${c.email_sent ? '✅ Sent' : '⏳ Pending'}</strong></div>
+    </div>
+
+    <div class="detail-block"><h4>✅ Matched Skills</h4><div class="skill-row">${mSkills}</div></div>
+    <div class="detail-block"><h4>❌ Missing Skills</h4><div class="skill-row">${xSkills}</div></div>
+    <div class="detail-block"><h4>🤖 AI Reasoning</h4><p>${c.reasoning || '—'}</p></div>
+    ${biasHtml}
+    <div class="detail-block"><h4>💼 Experience</h4>${expHtml}</div>
+  `;
+  document.getElementById('modal').classList.remove('hidden');
+}
+
+function closeModal() { document.getElementById('modal').classList.add('hidden'); }
+
+/* ───────── STATS ───────── */
+async function updateStats() {
+  try {
+    const all = await (await fetch('/api/candidates')).json();
+    document.getElementById('statTotal').textContent     = all.length;
+    document.getElementById('statShortlist').textContent = all.filter(c=>['shortlist','approved'].includes(c.status)).length;
+    document.getElementById('statPending').textContent   = all.filter(c=>c.status==='pending_review').length;
+    document.getElementById('statRejected').textContent  = all.filter(c=>['rejected','rejected_by_hr'].includes(c.status)).length;
+  } catch(e) {}
+}
+
+/* ───────── TABS ───────── */
+function switchTab(btn, tab) {
+  currentTab = tab;
+  document.querySelectorAll('.tab').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  loadCandidates(tab);
+}
+
+/* ───────── TOAST ───────── */
+function toast(msg, type='info') {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.className   = `toast toast-${type}`;
+  setTimeout(() => el.className = 'toast hidden', 4000);
+}
+
+/* ───────── RESET ───────── */
+function resetForm() {
+  ['fName','fEmail'].forEach(id => document.getElementById(id).value = '');
+  pickedFile = null;
+  document.getElementById('dropzone').classList.remove('has-file');
+  document.getElementById('fileChip').className = 'file-chip hidden';
+  document.getElementById('fFile').value = '';
+}
+</script>
+</body>
+</html>
